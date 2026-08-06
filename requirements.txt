@@ -1,0 +1,10 @@
+# 核心依赖，装完约 350MB。不含 torch。
+faster-whisper>=1.1,<2
+soundcard>=0.4.4,<0.5
+# Essentials 而非完整 PySide6：只用到 QtCore/QtGui/QtWidgets，
+# 完整包多带 168MB 的 QtWebEngine/Qt3D/Charts，一个都用不上
+PySide6-Essentials>=6.8,<7
+numpy>=2.0,<3
+# ct2 翻译后端用（ctranslate2 由 faster-whisper 带入）
+tokenizers>=0.21,<1
+huggingface-hub>=0.28,<2

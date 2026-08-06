@@ -1,0 +1,46 @@
+name: build-windows-exe
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build
+        run: python build.py
+
+      - name: Zip
+        run: Compress-Archive -Path dist/JPSubtitle/* -DestinationPath JPSubtitle-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JPSubtitle-win64
+          path: JPSubtitle-win64.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: JPSubtitle-win64.zip
+          body: |
+            解压后运行 `JPSubtitle.exe`。首次启动会下载模型（约 1.5GB），需要联网。
+            用法和调优见 README。

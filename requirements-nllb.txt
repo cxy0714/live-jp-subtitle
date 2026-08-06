@@ -1,0 +1,5 @@
+# 本地翻译后端（NLLB-200-distilled-600M）额外需要的包
+# Windows 上 PyPI 的 torch 就是 CPU 版，直接 pip install 即可
+torch~=2.6
+transformers~=4.48
+sentencepiece~=0.2

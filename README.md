@@ -76,13 +76,23 @@ AMD/Intel 集显帮不上忙，ctranslate2 不支持。
 
 | 值 | 说明 | 额外依赖 |
 |---|---|---|
-| `ct2`（默认） | NLLB-200-distilled-600M 的 CTranslate2 int8 版。纯本地，速度快 | 无 |
+| `ct2`（默认） | NLLB-600M 的 CTranslate2 int8 版。纯本地，每句约 0.7s，质量一般 | 无 |
 | `openai` | 接 Ollama / LM Studio 等 OpenAI 兼容接口，口语翻译明显更好 | 需自行装服务 |
 | `nllb` | 官方 NLLB + transformers，质量同 `ct2` 但慢、依赖重 | torch，约 3GB |
 | `none` | 只显示日文原文，最省资源 | 无 |
 
-`ct2` 是专用翻译模型，句子通顺但综艺里的玩笑、双关、省略主语容易翻得干巴。
-想要更自然的口语翻译，装 [Ollama](https://ollama.com)：
+### 说清楚：默认的 `ct2` 只够应急
+
+NLLB-600M 是通用翻译模型，对口语日语能力有限。实测：
+
+| 日文 | `ct2` 输出 | 问题 |
+|---|---|---|
+| ちょっと待って、今なんて言った？ | 待一点，我怎么说？ | 人称反了 |
+| この料理、思ったより辛くないですよ | 这种菜不比你想象的更**难** | 「辛い」(辣) 当成「難しい」 |
+| 次のコーナーは、罰ゲームです | 接下来的**角落**是惩罚游戏 | コーナー 在综艺里指「环节」 |
+
+人称错、一词多义选错、综艺行话不懂，这些会实质影响理解。
+**看综艺建议直接上 LLM 后端**，装 [Ollama](https://ollama.com)：
 
 ```powershell
 ollama pull qwen3:4b
@@ -155,7 +165,19 @@ pip install pyinstaller
 python build.py        # 产物 dist/JPSubtitle/
 ```
 
-打 tag 推上去，GitHub Actions 会自动构建并发布 Release。
+打 tag 推上去，GitHub Actions 会自动构建并发布 Release（CI 用 python.org 的
+Python，没有下面这些 conda 麻烦）。
+
+在 conda 环境下本地打包要注意两点，`build.py` 已经处理：
+
+- PyInstaller 会把 conda 的 ICU 当依赖打进包，而 Qt 要的是 System32 那版，
+  结果 exe 在所有机器上都报 WinError 127。构建时清空 PATH 让它解析到系统版本
+  （系统 DLL 会被自动排除，不打进包），产物里再检查一遍有没有混入 `icu*.dll`。
+- PyInstaller 的 PySide6 hook 在隔离子进程里 import QtCore 探测依赖，那个进程
+  不执行 `main.py`，拿不到 `compat.py` 的修正。用 `tools/buildhook/sitecustomize.py`
+  让修正在解释器启动阶段生效，`PYTHONPATH` 会被子进程继承。
+
+想省事就用 python.org 的 Python 建 venv 来打包。
 
 ## 致谢
 

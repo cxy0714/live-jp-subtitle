@@ -30,33 +30,51 @@ EXCLUDE = ["PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3
            "torch", "transformers", "matplotlib", "scipy", "pandas", "tkinter"]
 
 
-def clean_env():
-    """把 PATH 清到只剩系统目录和本 venv。
+def build_env():
+    """构建用环境变量。
 
-    否则 PyInstaller 会把 conda 的 ICU（版本与 Qt 要求的不符）当依赖打进包，
-    导致 exe 在所有机器上都报 WinError 127。详见 compat.py。
+    PATH 保持完整——conda 的 `Library\\bin` 里既有必须打包的 ffi.dll
+    （conda 版 _ctypes.pyd 依赖它，且名字和 python.org 版的 libffi-8.dll
+    不同，PyInstaller 的 hook 不认识），也有会冲突的 ICU。两者同目录，
+    没法按路径取舍，所以先全都让它找到，构建完再删 ICU（见 strip_icu）。
     """
     env = dict(os.environ)
-    root = Path(sys.executable).parent
-    keep = [str(root), str(root / "Scripts"),
-            r"C:\Windows\System32", r"C:\Windows", r"C:\Windows\System32\Wbem"]
-    env["PATH"] = os.pathsep.join(keep)
-    env.pop("CONDA_PREFIX", None)
+    # PyInstaller 的 PySide6 hook 会在隔离子进程里 import QtCore。
+    # 用 sitecustomize 让 ICU 修正在解释器启动阶段生效，PYTHONPATH 会被
+    # 子进程继承，所以派生进程都覆盖得到。详见 tools/buildhook/。
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools" / "buildhook"), str(ROOT)])
     return env
 
 
+def strip_icu(out):
+    """删掉打进包的 ICU。
+
+    Windows 10/11 在 System32 自带 ICU，PySide6 就是按它编译的。
+    conda 那份版本不同（符号带版本后缀，如 u_strlen_72 / _73），
+    留在包里会让 exe 在所有机器上报 WinError 127。
+    """
+    hits = sorted(out.rglob("icu*.dll"))
+    if not hits:
+        print("[ok] 包内无 ICU DLL")
+        return
+    for p in hits:
+        print(f"[fix] 删除 {p.relative_to(out)} ({p.stat().st_size / 1e6:.1f} MB)")
+        p.unlink()
+    print(f"[ok] 已删除 {len(hits)} 个 ICU DLL，运行时会用 System32 的")
+
+
 def check_bundle(out):
-    """确认没有把错版本的 ICU 打进去。"""
-    bad = [p for p in out.rglob("icu*.dll")]
-    if bad:
-        print("\n[!!] 包里出现 ICU DLL，可能是 conda 的错版本：")
-        for p in bad:
-            print(f"     {p.name} {p.stat().st_size} bytes ver="
-                  f"{p.relative_to(out)}")
-        print("     Qt 需要 System32 的版本。建议删掉这些文件后再测试 exe。")
-        return False
-    print("[ok] 包内无 ICU DLL，运行时会用 System32 的（正确）")
-    return True
+    """确认关键二进制都在。"""
+    ok = True
+    for pat, why in [("ffi*.dll", "ctypes 依赖"), ("*silero_vad*.onnx", "VAD 模型"),
+                     ("Qt6Core.dll", "Qt 核心"), ("Qt6Widgets.dll", "Qt 界面")]:
+        hits = list(out.rglob(pat))
+        if hits:
+            print(f"[ok] {pat} ({why})")
+        else:
+            print(f"[!!] 缺 {pat} ({why})")
+            ok = False
+    return ok
 
 
 def main():
@@ -74,13 +92,15 @@ def main():
     cmd.append(str(ROOT / "main.py"))
 
     print("运行:", " ".join(cmd), "\n")
-    rc = subprocess.call(cmd, cwd=ROOT, env=clean_env())
+    rc = subprocess.call(cmd, cwd=ROOT, env=build_env())
     if rc != 0:
         return rc
     out = ROOT / "dist" / NAME
-    size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) / 1e6
+    strip_icu(out)
     check_bundle(out)
+    size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) / 1e6
     print(f"\n完成: {out / (NAME + '.exe')}\n体积: {size:.0f} MB")
+    print("测试: dist/JPSubtitle/JPSubtitle.exe --list-devices")
     return 0
 
 

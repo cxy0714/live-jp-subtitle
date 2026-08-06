@@ -33,6 +33,7 @@ OPENAI_TIMEOUT = 25
 LLM_CONTEXT_PAIRS = 2          # 带几轮上文，帮助代词/省略主语
 NLLB_MODEL = "facebook/nllb-200-distilled-600M"
 CT2_MODEL = "entai2965/nllb-200-distilled-600M-ctranslate2"
+CT2_BEAM = 4                   # 实测 beam 4 和 1 耗时几乎一样，白拿的质量
 
 # ---------- 字幕外观 ----------
 FONT_JA_PT = 15

@@ -3,6 +3,7 @@
 import json
 import re
 import urllib.request
+from pathlib import Path
 
 import config
 
@@ -108,29 +109,35 @@ class CT2Translator:
 
     name = "ct2"
 
-    def __init__(self, model=None, threads=0):
+    def __init__(self, model=None, threads=0, beam=None):
         import ctranslate2
         from huggingface_hub import snapshot_download
         from tokenizers import Tokenizer
 
         repo = model or config.CT2_MODEL
-        print(f"[translate] 准备 {repo}（首次需下载，约 1.2GB）...")
-        path = snapshot_download(repo)
-        self.tok = Tokenizer.from_file(str(__import__("pathlib").Path(path, "tokenizer.json")))
+        path = repo if Path(repo).is_dir() else snapshot_download(repo)
+        if path == repo:
+            print(f"[translate] 本地模型 {repo}")
+        else:
+            print(f"[translate] {repo} 就绪")
+        self.tok = Tokenizer.from_file(str(Path(path, "tokenizer.json")))
         self.engine = ctranslate2.Translator(
             path, device="cpu", compute_type="int8",
             inter_threads=1, intra_threads=threads or 0,
         )
+        self.beam = config.CT2_BEAM if beam is None else beam
         self.src, self.tgt = "jpn_Jpan", "zho_Hans"
 
     def __call__(self, text):
-        toks = self.tok.encode(text).tokens
-        # 语言标记的位置在不同 tokenizer 版本里不一致，这里显式重建，避免踩版本差异
-        toks = [t for t in toks if t not in ("</s>", self.src, self.tgt)]
+        # 必须 add_special_tokens=False。tokenizer.json 的模板是
+        # [文本] </s> <unk>，末尾那个 <unk> 是源语言标记的占位符：
+        # transformers 的 NllbTokenizer 会替换成 jpn_Jpan，原始 tokenizers
+        # 不会。留着它译文会整句跑飞，所以自己拼序列。
+        toks = self.tok.encode(text, add_special_tokens=False).tokens
         source = [self.src] + toks + ["</s>"]
         res = self.engine.translate_batch(
             [source], target_prefix=[[self.tgt]],
-            beam_size=1, max_decoding_length=160, replace_unknowns=True,
+            beam_size=self.beam, max_decoding_length=200,
         )
         out = [t for t in res[0].hypotheses[0] if t != self.tgt]
         ids = [i for i in (self.tok.token_to_id(t) for t in out) if i is not None]

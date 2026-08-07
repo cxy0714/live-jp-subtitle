@@ -9,3 +9,5 @@ models/
 .idea/
 .vscode/
 *.spec
+run.log
+run.err

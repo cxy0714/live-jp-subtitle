@@ -77,31 +77,39 @@ AMD/Intel 集显帮不上忙，ctranslate2 不支持。
 | 值 | 说明 | 额外依赖 |
 |---|---|---|
 | `ct2`（默认） | NLLB-600M 的 CTranslate2 int8 版。纯本地，每句约 0.7s，质量一般 | 无 |
-| `openai` | 接 Ollama / LM Studio 等 OpenAI 兼容接口，口语翻译明显更好 | 需自行装服务 |
+| `sakura` | SakuraLLM / GalTransl，日译中专用微调。质量最好，CPU 上太慢 | Ollama |
+| `openai` | 接 Ollama / LM Studio 等 OpenAI 兼容接口的通用 LLM | 需自行装服务 |
 | `nllb` | 官方 NLLB + transformers，质量同 `ct2` 但慢、依赖重 | torch，约 3GB |
 | `none` | 只显示日文原文，最省资源 | 无 |
 
-### 说清楚：默认的 `ct2` 只够应急
+### 用 SakuraLLM 换质量
 
-NLLB-600M 是通用翻译模型，对口语日语能力有限。实测：
-
-| 日文 | `ct2` 输出 | 问题 |
-|---|---|---|
-| ちょっと待って、今なんて言った？ | 待一点，我怎么说？ | 人称反了 |
-| この料理、思ったより辛くないですよ | 这种菜不比你想象的更**难** | 「辛い」(辣) 当成「難しい」 |
-| 次のコーナーは、罰ゲームです | 接下来的**角落**是惩罚游戏 | コーナー 在综艺里指「环节」 |
-
-人称错、一词多义选错、综艺行话不懂，这些会实质影响理解。
-**看综艺建议直接上 LLM 后端**，装 [Ollama](https://ollama.com)：
+装 [Ollama](https://ollama.com) 后下 GalTransl（日译中专用微调，非推理模型）：
 
 ```powershell
-ollama pull qwen3:4b
-python main.py --translator openai --llm-model qwen3:4b
+python -c "from huggingface_hub import hf_hub_download as d; d(repo_id='SakuraLLM/Sakura-GalTransl-7B-v3.7', filename='Sakura-Galtransl-7B-v3.7-IQ4_XS.gguf', local_dir='models/galtransl')"
+cd models/galtransl; ollama create galtransl-7b -f Modelfile; cd ../..
+python main.py --translator sakura
 ```
 
-CPU 上 4B 每句约 1～3 秒。日译中还有个更对口的选择是 **SakuraLLM**，专门针对
-日文娱乐内容微调过，HuggingFace 找 GGUF 版本，用 Ollama 或 LM Studio 起服务，
-接口一样，只改 `--llm-model`。
+`sakura` 后端按官方模板构造提示词（temperature 0.3 / top_p 0.8），
+支持 `config.SAKURA_GLOSSARY` 固定人名译法。质量对比见上面的「局限」一节——
+译得明显好，但 CPU 上每句 6~18 秒，实时用不了；有独显再考虑。
+
+**别用推理模型。** qwen3 之类会先生成一大段思维链才给答案，实测每句 34 秒。
+翻译不需要推理能力。要用通用 LLM 就挑非推理的（`qwen2.5:3b` 等）：
+
+```powershell
+python main.py --translator openai --llm-model qwen2.5:3b
+```
+
+比较几个后端：
+
+```powershell
+python compare_translate.py --backends ct2 sakura
+```
+
+样例标注了每句在探测什么（人称、一词多义、综艺行话），不懂日语也能判断谁译对了。
 
 默认的 CT2 权重是社区转换版。不想用第三方转换的话，可以从 Meta 官方权重自己转：
 
@@ -112,6 +120,61 @@ python main.py --translator ct2 --ct2-model models/nllb-600m-ct2
 ```
 
 转完 torch 就能卸了，运行时只需要 ctranslate2。
+
+## 局限（实测，别抱不切实际的期待）
+
+在 6 核 CPU（Ryzen 5 8645H，无独显）上跑了几百句真实综艺，结论：
+
+**翻译质量和实时性只能二选一。**
+
+| 后端 | 每句耗时 | 队列积压 | 中文落后画面 | 质量 |
+|---|---|---|---|---|
+| `ct2`（NLLB-600M） | 0.7~2s | 0 | 4~6s | 大意能懂，细节常错 |
+| `sakura`（GalTransl-7B） | 6~18s | 4~6 句 | **40~60s** | 明显好，接近人工 |
+
+同一句话的差别：
+
+| 日文 | NLLB | GalTransl |
+|---|---|---|
+| ちょっと待って、今なんて言った？ | 待一点，**我**怎么说? | 等等，**你**刚才说了什么？ |
+| この料理、思ったより辛くないですよ | 这种菜不比你想象的更**难** | 这道菜没有想象中那么**辣**哦 |
+| 次のコーナーは、罰ゲームです | 接下来的**角落**是惩罚游戏 | 下一个**环节**是惩罚游戏 |
+
+NLLB 的问题是模型能力上限，不是配置或调参能解决的：人称译反、一词多义选错、
+综艺行话不懂。GalTransl 全都译对了，但 7B 模型在 6 核 CPU 上每秒只能生成
+5~8 个 token，实时用不了。
+
+**其他固有限制：**
+
+- **不区分说话人。** Whisper 只输出文字，多人对话会被识别成一整段连续文字。
+  说话人分离要另加 pyannote 这类模型，CPU 上没有余量。
+- **延迟消不掉。** 要等句子说完（约 0.4s 静音确认）才能识别，加上 Whisper
+  每句约 2s 的固定开销（encoder 把任何长度都补齐到 30 秒算），字幕最快也比
+  声音慢 3 秒左右。
+- **26% 的句子被 6 秒硬切。** 综艺的 BGM 和笑声让 VAD 找不到停顿，只能硬切，
+  切在词句中间会让翻译拿到半句。
+- **短句密集时会丢句。** 每句 2s 固定开销撞上连续的 1.5s 短句，处理速度就跟不上。
+  实测丢弃率约 6%。
+
+## 换 GPU 能改善吗
+
+能，而且是质变。以 RTX 4070（12GB）为参考：
+
+| | 当前 CPU | 4070 预期 |
+|---|---|---|
+| 识别模型 | `small`（质量一般） | `large-v3`（最好的日语识别） |
+| 识别耗时 | 2~4s | 0.3~0.6s |
+| 翻译 | NLLB 凑合 / GalTransl 太慢 | GalTransl-7B，每句 0.5~1s |
+| 中文落后 | 4~6s（差）或 60s（好） | **2~3s，且质量最好** |
+| 说话人分离 | 跑不动 | 可行 |
+
+关键在于两件事同时解决：Whisper 的 encoder 是高度并行的计算，GPU 上加速比 CPU
+显著；LLM 生成受内存带宽制约，4070 的显存带宽是 DDR5 内存的十倍以上，7B 模型
+每秒能生成几十个 token 而不是 5~8 个。
+
+唯一消不掉的还是「必须等句子说完」这约 1~2 秒，那是逐句识别的固有代价。
+
+以上是按已知的模型特性和硬件参数估算，没有实机验证。
 
 ## 常见问题
 
@@ -143,20 +206,34 @@ python tools/inspect_pe_imports.py .venv/Lib/site-packages/PySide6/Qt6Core.dll
 ## 结构
 
 ```
-main.py        主程序：线程编排、命令行
-audio.py       环回采集 + 能量 VAD 断句
-asr.py         faster-whisper 封装 + 幻觉过滤
-translate.py   四个翻译后端
-overlay.py     置顶半透明字幕条
-compat.py      Windows DLL 冲突修正（conda 环境必需）
-config.py      配置
-selftest.py    安装自检
-bench.py       模型测速
-tools/         排错小工具
+main.py               主程序：线程编排、命令行
+audio.py              环回采集 + 能量 VAD 断句
+asr.py                faster-whisper 封装 + 幻觉过滤
+translate.py          五个翻译后端 + 退化重复兜底
+overlay.py            置顶半透明字幕条
+compat.py             Windows DLL 冲突修正（conda 环境必需）
+config.py             配置
+selftest.py           安装自检
+bench.py              ASR 模型测速
+compare_translate.py  翻译后端对比
+tools/                排错小工具
 ```
 
-三个线程：采集（读环回、断句）、识别翻译（Whisper + 译文）、界面（Qt 主线程）。
-中间用队列连接，识别跟不上时丢弃积压只留最新一句，避免字幕越走越慢。
+四个线程，队列连接：
+
+```
+采集 --seg_q--> 识别 --tr_q--> 翻译 --ui_q--> 界面(Qt 主线程)
+                  |                            ^
+                  +--------- ui_q（日文即时）---+
+```
+
+**识别和翻译分开是关键设计。** 串在一起时慢后端会拖垮识别导致大面积丢句
+（GalTransl 每句 6~18 秒，实测积压到 4~6 句）。分开后识别保持实时，
+日文即时显示，中文慢慢补。两个队列各自有丢弃策略：识别端丢积压只留最新，
+翻译端超过 `TR_QUEUE_MAX` 就丢旧的——旧译文对应的画面已经过去了。
+
+字幕条因此分三段：顶行是最新识别的日文（证明识别在跟着走），中下两行是
+互相对应的日文和译文。翻译快时三行几乎同步，翻译慢时顶行会跑在前面。
 
 ## 打包
 

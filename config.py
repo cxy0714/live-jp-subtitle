@@ -34,6 +34,12 @@ LLM_CONTEXT_PAIRS = 2          # 带几轮上文，帮助代词/省略主语
 NLLB_MODEL = "facebook/nllb-200-distilled-600M"
 CT2_MODEL = "entai2965/nllb-200-distilled-600M-ctranslate2"
 CT2_BEAM = 4                   # 实测 beam 4 和 1 耗时几乎一样，白拿的质量
+CT2_MAX_TOKENS = 80            # 字幕一句用不了更多；限制它同时也限住了退化重复的代价
+
+# SakuraLLM / GalTransl：日译中专用微调模型，非推理模型（不生成思维链）
+SAKURA_MODEL = "galtransl-7b"
+SAKURA_TIMEOUT = 40
+SAKURA_GLOSSARY = {}           # {"日文名": "中文名"}，固定人名等译法
 
 # ---------- 字幕外观 ----------
 FONT_JA_PT = 15
@@ -43,3 +49,7 @@ BOTTOM_MARGIN = 90             # 距屏幕底部
 WIDTH_RATIO = 0.72             # 字幕条宽度占屏幕比例
 BG_ALPHA = 110                 # 背景黑条透明度 0-255
 IDLE_CLEAR_MS = 8000           # 多久没有新字幕就自动清空
+SHOW_LIVE_JA = True            # 顶部显示实时日文（翻译滞后时能看出识别在跟着走）
+
+# ---------- 队列 ----------
+TR_QUEUE_MAX = 3               # 翻译积压超过它就丢旧的：旧译文对应的画面已经过去了

@@ -31,15 +31,22 @@ class Caption(QWidget):
         super().__init__()
         self.ja = ""
         self.zh = ""
+        self.live = ""          # 最新识别出的日文，可能比 ja/zh 这一对更新
         self.show_ja = config.SHOW_JA
+        self.show_live = config.SHOW_LIVE_JA
         self.f_ja = QFont(FONT_JA, config.FONT_JA_PT)
         self.f_zh = QFont(FONT_ZH, config.FONT_ZH_PT, QFont.DemiBold)
+        self.f_live = QFont(FONT_JA, max(9, config.FONT_JA_PT - 3))
 
     def set_text(self, ja=None, zh=None):
         if ja is not None:
             self.ja = ja
         if zh is not None:
             self.zh = zh
+        self.update()
+
+    def set_live(self, text):
+        self.live = text
         self.update()
 
     def _draw(self, p, y, text, font, color, outline=3.0):
@@ -65,6 +72,11 @@ class Caption(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         y = 0
+        # 实时日文：比下面那一对更新，用暗色小字区分，表示"识别已经到这儿了"
+        if self.show_live and self.live and self.live != self.ja:
+            y = self._draw(p, y, self.live, self.f_live,
+                           QColor(150, 155, 165), 2.0) + 3
+        # 日文和中文成对显示，内容互相对应（整体滞后于 live）
         if self.show_ja and self.ja:
             y = self._draw(p, y, self.ja, self.f_ja, QColor(210, 214, 222), 2.4) + 4
         if self.zh:
@@ -90,7 +102,7 @@ class Overlay(QWidget):
     def _place(self):
         g = QApplication.primaryScreen().availableGeometry()
         w = int(g.width() * config.WIDTH_RATIO)
-        h = 150
+        h = 185      # 三段：实时日文 / 日文 / 中文，各自可能折成多行
         self.setGeometry(g.x() + (g.width() - w) // 2,
                          g.y() + g.height() - h - config.BOTTOM_MARGIN, w, h)
 
@@ -121,6 +133,9 @@ class Overlay(QWidget):
         self.act_ja = m.addAction("显示日文原文")
         self.act_ja.setCheckable(True)
         self.act_ja.triggered.connect(lambda _c=False: self._toggle_ja())
+        self.act_live = m.addAction("显示实时日文（翻译滞后时用）")
+        self.act_live.setCheckable(True)
+        self.act_live.triggered.connect(lambda _c=False: self._toggle_live())
         self.act_lock = m.addAction("锁定位置（鼠标穿透）")
         self.act_lock.setCheckable(True)
         self.act_lock.triggered.connect(lambda c: self.set_lock(c))
@@ -135,10 +150,15 @@ class Overlay(QWidget):
 
     def _sync_menu(self):
         self.act_ja.setChecked(self.cap.show_ja)
+        self.act_live.setChecked(self.cap.show_live)
         self.act_lock.setChecked(self.locked)
 
     def _toggle_ja(self):
         self.cap.show_ja = not self.cap.show_ja
+        self.cap.update()
+
+    def _toggle_live(self):
+        self.cap.show_live = not self.cap.show_live
         self.cap.update()
 
     def _zoom(self, d):
